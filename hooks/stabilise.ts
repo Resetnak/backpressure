@@ -7,7 +7,14 @@ import type { Assessment, Finding } from './assess'
 
 export const RECOVERY_SAMPLES = 3
 
-type Held = { finding: Finding; belowCriticalStreak: number; normalStreak: number }
+/**
+ * How many samples in a row a resource may be missing before its last alert is dropped:
+ * about 5 minutes at the default 15 s. A drive that was ejected or a mount that is gone
+ * never reports again, and its "(stale)" alert used to stay for the rest of the session.
+ */
+export const STALE_SAMPLES = 20
+
+type Held = { finding: Finding; belowCriticalStreak: number; normalStreak: number; missing: number }
 
 /** What the previous samples established, per resource. */
 export type Stable = { held: ReadonlyMap<string, Held>; assessment: Assessment }
@@ -19,7 +26,7 @@ const hold = (prev: Held | undefined, raw: Finding): Held => {
   let level = raw.level
   if (previousLevel === 'crit' && belowCriticalStreak < RECOVERY_SAMPLES) level = 'crit'
   else if (previousLevel !== 'ok' && raw.level === 'ok' && normalStreak < RECOVERY_SAMPLES) level = 'warn'
-  return { finding: { ...raw, level }, belowCriticalStreak, normalStreak }
+  return { finding: { ...raw, level }, belowCriticalStreak, normalStreak, missing: 0 }
 }
 
 /**
@@ -29,9 +36,10 @@ const hold = (prev: Held | undefined, raw: Finding): Held => {
 export const stabilise = (prev: Stable | null, raw: Assessment): Stable => {
   const held = new Map(raw.findings.map(f => [f.resource, hold(prev?.held.get(f.resource), f)]))
   const findings = [...held.values()].map(({ finding }) => finding)
-  for (const [resource, { finding }] of prev?.held ?? []) {
+  for (const [resource, { finding, missing }] of prev?.held ?? []) {
     if (held.has(resource) || finding.level === 'ok') continue
-    held.set(resource, { finding, belowCriticalStreak: 0, normalStreak: 0 })
+    if (missing + 1 > STALE_SAMPLES) continue
+    held.set(resource, { finding, belowCriticalStreak: 0, normalStreak: 0, missing: missing + 1 })
     findings.push({ ...finding, text: `${finding.text} (sensor unavailable, last reading)`, gauge: { ...finding.gauge, value: `${finding.gauge.value} (stale)` } })
   }
   return { held, assessment: fromFindings(findings) }

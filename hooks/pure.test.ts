@@ -10,7 +10,7 @@ import { parseWindows } from './parse-windows'
 import { MIN_INTERVAL_SECONDS, resolveDiskPaths, toPlatform } from './platform'
 import { METER_CELLS, meter, rowLines, rowWidth } from './meter'
 import { smoothLoad } from './smooth'
-import { RECOVERY_SAMPLES, stabilise } from './stabilise'
+import { RECOVERY_SAMPLES, STALE_SAMPLES, stabilise } from './stabilise'
 import type { Stable } from './stabilise'
 
 const GIB_KIB = 1024 * 1024
@@ -231,6 +231,16 @@ describe('stabilise', () => {
     for (let i = 0; i < RECOVERY_SAMPLES - 1; i++) stable = stabilise(stable, calm)
     expect(stable.assessment.level).toBe('crit')
     expect(stabilise(stable, calm).assessment.level).toBe('ok')
+  })
+
+  test('an alert for a resource that stays missing is dropped after the stale limit', () => {
+    const disk = { mount: '/Volumes/Backup', device: '/dev/b', freeBytes: 1024 ** 3, usedPercent: 98 }
+    const full = assess(calmSample({ disks: [disk] }), THRESHOLDS)
+    const ejected = assess(calmSample({ disks: [] }), THRESHOLDS)
+    let stable = stabilise(null, full)
+    for (let i = 0; i < STALE_SAMPLES; i++) stable = stabilise(stable, ejected)
+    expect(stable.assessment.level).toBe('crit')
+    expect(stabilise(stable, ejected).assessment.level).toBe('ok')
   })
 
   test('healthy PSI does not clear a low-memory alert while meminfo is missing', () => {
